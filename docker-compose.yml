@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  s4-sim:
+    build: ./s4-sim
+    ports:
+      - "8000:8000"
+    networks:
+      - nodara-net
+
+  edi-sim:
+    build: ./edi-sim
+    volumes:
+      - edi-drop-zone:/shared
+    networks:
+      - nodara-net
+
+  mpr:
+    build: ./mpr
+    volumes:
+      - edi-drop-zone:/shared
+    environment:
+      - OLLAMA_URL=http://host.docker.internal:11434
+      - S4_SIM_URL=http://s4-sim:8000
+      - LANGFUSE_PUBLIC_KEY=pk-lf-12345
+      - LANGFUSE_SECRET_KEY=sk-lf-12345
+      - LANGFUSE_HOST=http://langfuse-server:3000
+    networks:
+      - nodara-net
+    depends_on:
+      - s4-sim
+
+  langfuse-server:
+    image: langfuse/langfuse:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@langfuse-db:5432/postgres
+      - NEXTAUTH_SECRET=nodara_secret
+      - SALT=nodara_salt
+      - NEXTAUTH_URL=http://localhost:3000
+    networks:
+      - nodara-net
+    depends_on:
+      - langfuse-db
+
+  langfuse-db:
+    image: postgres:15
+    environment:
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=postgres
+    networks:
+      - nodara-net
+
+volumes:
+  edi-drop-zone:
+
+networks:
+  nodara-net:
