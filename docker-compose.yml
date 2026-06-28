@@ -1,60 +1,188 @@
-version: '3.8'
+version: "3.9"
 
 services:
+
+  ##########################################################
+  # MPR (Core AI + SAP Bridge)
+  ##########################################################
+  mpr:
+    build:
+      context: ./mpr
+      dockerfile: Dockerfile
+
+    container_name: nodara_mpr
+    restart: unless-stopped
+
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      S4_SIM_URL: http://s4-sim:8000
+      LANGFUSE_HOST: http://nodara_langfuse:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - ./shared:/shared
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+      langfuse-server:
+        condition: service_healthy
+      langfuse-db:
+        condition: service_healthy
+      s4-sim:
+        condition: service_started
+      edi-sim:
+        condition: service_started
+
+    networks:
+      - nodara_net
+
+
+  ##########################################################
+  # EDI SIM (Batch Generator)
+  ##########################################################
+  edi-sim:
+    build:
+      context: ./edi-sim
+      dockerfile: Dockerfile
+
+    container_name: nodara_edi_sim
+    restart: unless-stopped
+
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - ./shared:/shared
+
+    networks:
+      - nodara_net
+
+
+  ##########################################################
+  # S4 SIM (SAP OData Emulator)
+  ##########################################################
   s4-sim:
-    build: ./s4-sim
+    build:
+      context: ./s4-sim
+      dockerfile: Dockerfile
+
+    container_name: nodara_s4_sim
+    restart: unless-stopped
+
     ports:
       - "8000:8000"
-    networks:
-      - nodara-net
 
-  edi-sim:
-    build: ./edi-sim
-    volumes:
-      - edi-drop-zone:/shared
-    networks:
-      - nodara-net
-
-  mpr:
-    build: ./mpr
-    volumes:
-      - edi-drop-zone:/shared
     environment:
-      - OLLAMA_URL=http://host.docker.internal:11434
-      - S4_SIM_URL=http://s4-sim:8000
-      - LANGFUSE_PUBLIC_KEY=pk-lf-12345
-      - LANGFUSE_SECRET_KEY=sk-lf-12345
-      - LANGFUSE_HOST=http://langfuse-server:3000
-    networks:
-      - nodara-net
-    depends_on:
-      - s4-sim
+      PYTHONUNBUFFERED: "1"
 
+    networks:
+      - nodara_net
+
+
+  ##########################################################
+  # OLLAMA (LLM)
+  ##########################################################
+  ollama:
+    image: ollama/ollama:latest
+
+    container_name: nodara_ollama
+    restart: unless-stopped
+
+    ports:
+      - "11434:11434"
+
+    environment:
+      OLLAMA_HOST: 0.0.0.0
+
+    volumes:
+      - ollama_data:/root/.ollama
+
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+    networks:
+      - nodara_net
+
+
+  ##########################################################
+  # LANGFUSE SERVER
+  ##########################################################
   langfuse-server:
-    image: langfuse/langfuse:latest
+    image: langfuse/langfuse:2
+
+    container_name: nodara_langfuse
+    restart: unless-stopped
+
     ports:
       - "3000:3000"
-    environment:
-      - DATABASE_URL=postgresql://postgres:postgres@langfuse-db:5432/postgres
-      - NEXTAUTH_SECRET=nodara_secret
-      - SALT=nodara_salt
-      - NEXTAUTH_URL=http://localhost:3000
-    networks:
-      - nodara-net
-    depends_on:
-      - langfuse-db
 
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@langfuse-db:5432/postgres
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      SALT: ${SALT}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD-SHELL", "ls || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+    networks:
+      - nodara_net
+
+
+  ##########################################################
+  # POSTGRES (Langfuse DB)
+  ##########################################################
   langfuse-db:
     image: postgres:15
+
+    container_name: nodara_langfuse_db
+    restart: unless-stopped
+
     environment:
-      - POSTGRES_PASSWORD=postgres
-      - POSTGRES_USER=postgres
-      - POSTGRES_DB=postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+
+    volumes:
+      - langfuse-db-data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
     networks:
-      - nodara-net
+      - nodara_net
 
+
+##########################################################
+# VOLUMES
+##########################################################
 volumes:
-  edi-drop-zone:
+  ollama_data:
+  langfuse-db-data:
 
+
+##########################################################
+# NETWORK
+##########################################################
 networks:
-  nodara-net:
+  nodara_net:
+    driver: bridge
